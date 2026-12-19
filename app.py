@@ -1,12 +1,16 @@
+import base64
 from datetime import datetime
 import re
 import sqlite3
 import urllib.parse
-from email_qr import generate_qr_png, send_qr_email
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+import streamlit.components.v1 as components
 from streamlit_qrcode_scanner import qrcode_scanner
+
+from email_qr import generate_qr_png, send_qr_email
 
 # 1. Page Configuration & Custom CSS
 st.set_page_config(page_title="College Campus Event Hub", page_icon="🎓", layout="wide")
@@ -158,6 +162,114 @@ def dispatch_qr_email(
             ticket_id=ticket_id,
             qr_data=ticket_id,
         )
+
+
+def show_registration_success(
+    event_name: str,
+    student_name: str,
+    ticket_id: str,
+    qr_bytes: bytes,
+    is_existing: bool = False,
+):
+    if not is_existing:
+        st.balloons()
+
+    qr_b64 = base64.b64encode(qr_bytes).decode("utf-8") if qr_bytes else ""
+    qr_img = (
+        f'<img src="data:image/png;base64,{qr_b64}" alt="QR Ticket" '
+        f'style="width:140px;height:140px;border-radius:12px;border:3px solid #22c55e;background:#fff;padding:6px;" />'
+        if qr_b64
+        else f'<div style="padding:14px 18px;border-radius:12px;background:#0f172a;border:1px dashed #38bdf8;color:#7dd3fc;font-family:monospace;">{ticket_id}</div>'
+    )
+
+    heading = "Pass Already Active!" if is_existing else f"Congratulations, {student_name}!"
+    sub_label = "Existing RSVP Pass" if is_existing else "Registration Confirmed"
+    confetti_script = (
+        """
+        <canvas id="confetti-canvas" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
+        <script>
+          (function() {
+            const canvas = document.getElementById("confetti-canvas");
+            if (!canvas) return;
+            const ctx = canvas.getContext("2d");
+            canvas.width = canvas.offsetWidth || 640;
+            canvas.height = canvas.offsetHeight || 360;
+            const colors = ["#4ade80", "#38bdf8", "#facc15", "#f472b6", "#a78bfa"];
+            const pieces = Array.from({length: 60}, () => ({
+              x: Math.random() * canvas.width,
+              y: -20 - Math.random() * 140,
+              w: 6 + Math.random() * 6,
+              h: 4 + Math.random() * 5,
+              vy: 1.8 + Math.random() * 3.2,
+              vx: -1.5 + Math.random() * 3,
+              rot: Math.random() * Math.PI,
+              vr: -0.12 + Math.random() * 0.24,
+              color: colors[Math.floor(Math.random() * colors.length)]
+            }));
+            let frames = 0;
+            function draw() {
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+              pieces.forEach(p => {
+                p.x += p.vx; p.y += p.vy; p.rot += p.vr;
+                ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+                ctx.fillStyle = p.color; ctx.fillRect(-p.w/2, -p.h/2, p.w, p.h);
+                ctx.restore();
+              });
+              if (++frames < 150) requestAnimationFrame(draw);
+            }
+            draw();
+          })();
+        </script>
+        """
+        if not is_existing
+        else ""
+    )
+
+    html = f"""
+    <div style="
+      position:relative; overflow:hidden; border-radius:20px; padding:24px 20px;
+      background: radial-gradient(circle at top, rgba(34,197,94,0.22), rgba(15,23,42,0.98) 65%);
+      border:1px solid rgba(74,222,128,0.48); color:#f8fafc; text-align:center;
+      font-family: system-ui, -apple-system, sans-serif;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+      animation: popIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+    ">
+      {confetti_script}
+      <div style="position:relative;z-index:2;">
+        <div style="
+          width:54px;height:54px;margin:0 auto 10px;border-radius:50%;
+          background:rgba(34,197,94,0.18);border:2px solid #4ade80;
+          display:flex;align-items:center;justify-content:center;font-size:26px;
+          animation: pulseRing 1.6s ease-out infinite;
+        ">✓</div>
+        <div style="font-size:12px;letter-spacing:1.6px;text-transform:uppercase;color:#4ade80;font-weight:700;">
+          {sub_label}
+        </div>
+        <h2 style="margin:6px 0 4px;font-size:24px;font-weight:800;">{heading}</h2>
+        <p style="margin:0 0 14px;color:#cbd5e1;font-size:14px;">
+          Attendee: <strong style="color:#fff;">{student_name}</strong> · Event: <strong style="color:#fff;">{event_name}</strong>
+        </p>
+        <div style="display:flex;justify-content:center;margin-bottom:12px;">{qr_img}</div>
+        <div style="
+          display:inline-block;padding:6px 14px;border-radius:999px;
+          background:rgba(255,255,255,0.10);font-size:12px;color:#e2e8f0;
+        ">
+          Ticket ID: <strong>{ticket_id}</strong>
+        </div>
+      </div>
+    </div>
+    <style>
+      @keyframes popIn {{
+        0% {{ opacity:0; transform:scale(0.84) translateY(18px); }}
+        100% {{ opacity:1; transform:scale(1) translateY(0); }}
+      }}
+      @keyframes pulseRing {{
+        0% {{ box-shadow:0 0 0 0 rgba(74,222,128,0.55); }}
+        100% {{ box-shadow:0 0 0 16px rgba(74,222,128,0); }}
+      }}
+    </style>
+    """
+    components.html(html, height=365)
 
 
 # Application Header
@@ -345,12 +457,13 @@ elif choice == "Register / RSVP":
                     qr_bytes = generate_qr_png(ticket_code)
                     st.session_state["last_ticket"] = ticket_code
                     st.session_state["last_user"] = display_name
+                    st.session_state["last_event"] = selected_title
                     st.session_state["last_qr_bytes"] = qr_bytes
+                    st.session_state["last_is_existing"] = True
                     st.session_state["last_email_ok"] = False
                     st.session_state["last_email_msg"] = (
                         "Already registered for this event! Showing your existing pass below."
                     )
-                    st.info(f"You already have a ticket ({ticket_code}) for *{selected_title}*.")
                 elif seats_left <= 0:
                     st.error("🚫 Registration Closed! Event is Housefull.")
                 else:
@@ -372,28 +485,50 @@ elif choice == "Register / RSVP":
 
                     st.session_state["last_ticket"] = ticket_code
                     st.session_state["last_user"] = clean_name
+                    st.session_state["last_event"] = selected_title
                     st.session_state["last_qr_bytes"] = qr_bytes
+                    st.session_state["last_is_existing"] = False
                     st.session_state["last_email_ok"] = email_ok
                     st.session_state["last_email_msg"] = email_msg
-
-                    st.success(f"Successfully registered for {selected_title}!")
 
         if "last_ticket" in st.session_state and "last_qr_bytes" in st.session_state:
             ticket_code = st.session_state["last_ticket"]
             qr_bytes = st.session_state["last_qr_bytes"]
+
+            show_registration_success(
+                event_name=st.session_state.get("last_event", selected_title),
+                student_name=st.session_state.get("last_user", "Student"),
+                ticket_id=ticket_code,
+                qr_bytes=qr_bytes,
+                is_existing=st.session_state.get("last_is_existing", False),
+            )
 
             if st.session_state.get("last_email_ok"):
                 st.success(st.session_state.get("last_email_msg", "QR code sent to your email successfully."))
             elif "last_email_msg" in st.session_state:
                 st.warning(st.session_state["last_email_msg"])
 
-            st.image(qr_bytes, caption=f"Your Entry Pass (Ticket ID: {ticket_code})", width=220)
-            st.download_button(
-                label="📥 Download Ticket QR Code",
-                data=qr_bytes,
-                file_name=f"{ticket_code}.png",
-                mime="image/png",
-            )
+            col_dl, col_clr = st.columns([2, 1])
+            with col_dl:
+                st.download_button(
+                    label="📥 Download Ticket QR Code",
+                    data=qr_bytes,
+                    file_name=f"{ticket_code}.png",
+                    mime="image/png",
+                )
+            with col_clr:
+                if st.button("Register Another"):
+                    for k in [
+                        "last_ticket",
+                        "last_user",
+                        "last_event",
+                        "last_qr_bytes",
+                        "last_is_existing",
+                        "last_email_ok",
+                        "last_email_msg",
+                    ]:
+                        st.session_state.pop(k, None)
+                    st.rerun()
 
 # 6. Feature: Post-Event Ratings & Feedback
 elif choice == "Submit Feedback":
